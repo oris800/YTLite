@@ -1,0 +1,112 @@
+name: Build TubeGrab IPA
+
+on:
+  push:
+    paths:
+      - "TubeGrab/**"
+      - ".github/workflows/tubegrab.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: tubegrab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-tests:
+    name: Core tests (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Install Swift
+        run: |
+          if ! command -v swiftc >/dev/null; then
+            curl -sSfL -o /tmp/swift.tar.gz https://download.swift.org/swift-6.1.2-release/ubuntu2404/swift-6.1.2-RELEASE/swift-6.1.2-RELEASE-ubuntu24.04.tar.gz
+            mkdir -p /tmp/swift && tar xzf /tmp/swift.tar.gz -C /tmp/swift --strip-components=1
+            echo "/tmp/swift/usr/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Run tests
+        run: |
+          swiftc --version
+          TubeGrab/Tools/run_linux_tests.sh
+
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install tools
+        run: |
+          brew install xcodegen xcbeautify ldid || true
+          xcodebuild -version
+
+      - name: Generate Xcode project
+        working-directory: TubeGrab
+        run: |
+          BUILD_NUMBER=${{ github.run_number }}
+          sed -i '' "s/CURRENT_PROJECT_VERSION: \"1\"/CURRENT_PROJECT_VERSION: \"$BUILD_NUMBER\"/" project.yml
+          xcodegen generate
+
+      - name: Build
+        working-directory: TubeGrab
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project TubeGrab.xcodeproj \
+            -scheme TubeGrab \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log | xcbeautify --renderer github-actions
+
+      - name: Report compiler errors
+        if: failure()
+        working-directory: TubeGrab
+        run: |
+          grep -E "error:|fatal error" build.log | sort -u | head -40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+
+      - name: Package IPA
+        working-directory: TubeGrab
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          test -n "$APP"
+          rm -rf ipa && mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          # Fake-sign so TrollStore-style installers accept it; other sideloaders re-sign anyway.
+          ldid -S ipa/Payload/TubeGrab.app/TubeGrab || true
+          (cd ipa && zip -qry ../TubeGrab.ipa Payload)
+          ls -la TubeGrab.ipa
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" ipa/Payload/TubeGrab.app/Info.plist
+          lipo -info ipa/Payload/TubeGrab.app/TubeGrab
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TubeGrab-ipa
+          path: TubeGrab/TubeGrab.ipa
+          if-no-files-found: error
+
+      - name: Publish to release "tubegrab-latest"
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: tubegrab-latest
+          name: TubeGrab (latest build)
+          prerelease: true
+          make_latest: false
+          files: TubeGrab/TubeGrab.ipa
+          body: |
+            Unsigned TubeGrab IPA for iPad/iPhone (iOS 16+). Sign/install it with your sideloading tool
+            (Sideloadly, AltStore, SideStore, Feather/ESign, TrollStore).
+
+            Build #${{ github.run_number }} from `${{ github.sha }}` (branch `${{ github.ref_name }}`).

@@ -1,3 +1,10 @@
 .theos/
 packages/
 .DS_Store
+
+# TubeGrab build outputs
+TubeGrab/TubeGrab.xcodeproj/
+TubeGrab/build/
+TubeGrab/ipa/
+TubeGrab/*.ipa
+TubeGrab/build.log
