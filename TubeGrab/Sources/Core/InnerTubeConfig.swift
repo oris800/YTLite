@@ -96,12 +96,17 @@ final class InnerTubeConfigStore {
             throw ExtractionError.network("config is empty")
         }
         try data.write(to: cacheURL, options: .atomic)
-        lock.lock(); _config = cfg; lock.unlock()
+        setConfig(cfg)
         return cfg
+    }
+
+    private func setConfig(_ cfg: InnerTubeConfig) {
+        lock.lock(); defer { lock.unlock() }
+        _config = cfg
     }
 
     func resetToBundled() {
         try? FileManager.default.removeItem(at: cacheURL)
-        lock.lock(); _config = InnerTubeConfig.bundled(); lock.unlock()
+        setConfig(InnerTubeConfig.bundled())
     }
 }
