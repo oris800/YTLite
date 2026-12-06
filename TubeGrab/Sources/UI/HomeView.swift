@@ -242,7 +242,7 @@ struct HomeView: View {
                     .padding()
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(.white)
-                    .background(LinearGradient(colors: [Color(red: 1, green: 0.37, blue: 0.23), Color(red: 0.5, green: 0.17, blue: 0.78)], startPoint: .leading, endPoint: .trailing),
+                    .background(LinearGradient(colors: [Color(red: 1, green: 0.05, blue: 0.2), Color(red: 0.72, green: 0, blue: 0.1)], startPoint: .leading, endPoint: .trailing),
                                 in: RoundedRectangle(cornerRadius: 16))
                 }
                 .buttonStyle(.plain)
