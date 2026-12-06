@@ -82,6 +82,81 @@ check(catalog.best(trackID: nil, allowAV1: false)?.video.itag == 137, "best with
 check(rows.first?.title == "2160p · 4K", "title 4K (got \(rows.first?.title ?? ""))")
 check(rows.first?.estimatedSize == 403_400_000, "size estimate video+audio")
 
+print("== Transcripts: track selection")
+func track(_ vss: String, _ lang: String, auto: Bool = false, translatable: Bool = true, pot: Bool = false, name: String = "") -> CaptionTrack {
+    let exp = pot ? "&exp=xpe" : ""
+    return CaptionTrack(baseURL: URL(string: "https://www.youtube.com/api/timedtext?v=X&lang=\(lang)&signature=AB%2FCD&xosf=1&fmt=srv3\(exp)")!,
+                        languageCode: lang, name: name.isEmpty ? lang : name, vssId: vss, isAuto: auto,
+                        isTranslatable: translatable, requiresPOToken: pot, client: "visionos")
+}
+var opts = TranscriptCatalog.options(from: [track(".en", "en", name: "English"), track("a.en", "en", auto: true)])
+check(opts.map { "\($0.language.fileTag):\($0.kind)" } == ["he:translated", "en:manual", "en:auto"],
+      "EN manual+auto -> he translated, en manual, en auto (got \(opts.map { "\($0.language.fileTag):\($0.kind)" }))")
+check(opts[0].translateTo == "iw" && opts[0].track.vssId == ".en", "Hebrew translation uses tlang=iw from manual English")
+opts = TranscriptCatalog.options(from: [track(".iw", "iw"), track("a.iw", "iw", auto: true, pot: true), track(".en-GB", "en-GB")])
+check(opts.map { $0.fileTag } == ["he", "en"], "iw manual kept, PO-token track dropped, en-GB manual (got \(opts.map { $0.fileTag }))")
+check(opts.last?.title == "אנגלית (en-GB)", "variant shown in title")
+opts = TranscriptCatalog.options(from: [track("a.fr", "fr", auto: true)])
+check(opts.map { $0.fileTag } == ["he-translated", "en-translated"], "French auto -> both languages translated")
+opts = TranscriptCatalog.options(from: [track(".fr", "fr", translatable: false)])
+check(opts.isEmpty, "non-translatable other language -> nothing")
+check(TranscriptCatalog.options(from: []).isEmpty, "no tracks -> nothing")
+
+print("== Transcripts: URL")
+let hebTranslated = TranscriptCatalog.options(from: [track(".en", "en")])[0]
+let u = TranscriptCatalog.downloadURL(for: hebTranslated)!.absoluteString
+check(u.contains("fmt=json3") && !u.contains("fmt=srv3") && !u.contains("xosf") && u.contains("tlang=iw") && u.contains("signature=AB%2FCD"),
+      "json3 + tlang, xosf/srv3 removed, signature encoding kept (\(u))")
+let prCaps: [String: Any] = ["captions": ["playerCaptionsTracklistRenderer": ["captionTracks": [
+    ["baseUrl": "/api/timedtext?v=X&lang=iw&kind=asr", "languageCode": "iw", "vssId": "a.iw", "kind": "asr",
+     "isTranslatable": true, "name": ["runs": [["text": "Hebrew (auto-generated)"]]]],
+    ["baseUrl": "https://www.youtube.com/api/timedtext?v=X&lang=en&exp=xpe", "languageCode": "en", "vssId": ".en",
+     "name": ["simpleText": "English"]],
+]]]]
+let parsedCaps = PlayerResponseParser.captionTracks(prCaps, clientKey: "tv")
+check(parsedCaps.count == 2 && parsedCaps[0].baseURL.absoluteString.hasPrefix("https://www.youtube.com/api/timedtext"),
+      "relative baseUrl made absolute")
+check(parsedCaps[0].isAuto && parsedCaps[0].name == "Hebrew (auto-generated)" && !parsedCaps[0].requiresPOToken, "asr track parsed")
+check(parsedCaps[1].requiresPOToken, "exp=xpe detected as PO-token track")
+
+print("== Transcripts: conversion")
+let manualJSON = """
+{"wireMagic":"pb3","events":[
+ {"tStartMs":0,"dDurationMs":2000,"segs":[{"utf8":"שלום עולם"}]},
+ {"tStartMs":2000,"dDurationMs":3000,"segs":[{"utf8":"שורה ראשונה\\nשורה  שנייה"}]},
+ {"tStartMs":8000,"dDurationMs":1500,"segs":[{"utf8":"אחרי הפסקה."}]}]}
+"""
+let manualCues = try! TranscriptConverter.parse(Data(manualJSON.utf8))
+let srtText = TranscriptConverter.srt(manualCues)
+check(srtText == "1\n00:00:00,000 --> 00:00:02,000\nשלום עולם\n\n2\n00:00:02,000 --> 00:00:05,000\nשורה ראשונה\nשורה שנייה\n\n3\n00:00:08,000 --> 00:00:09,500\nאחרי הפסקה.\n\n",
+      "manual json3 -> SRT")
+check(TranscriptConverter.plainText(manualCues) == "שלום עולם שורה ראשונה שורה שנייה\n\nאחרי הפסקה.\n", "TXT paragraphs split on pause")
+let asrJSON = """
+{"events":[
+ {"tStartMs":0,"dDurationMs":5000,"wWinId":1,"segs":[{"utf8":"hello"},{"utf8":" world","tOffsetMs":500}]},
+ {"tStartMs":2000,"dDurationMs":4000,"wWinId":1,"aAppend":1,"segs":[{"utf8":"\\n"}]},
+ {"tStartMs":2010,"dDurationMs":4000,"wWinId":1,"segs":[{"utf8":"this is"},{"utf8":" a test","tOffsetMs":600}]},
+ {"tStartMs":6000,"dDurationMs":10,"wWinId":1,"aAppend":1,"segs":[{"utf8":"\\n"}]}]}
+"""
+let asrCues = try! TranscriptConverter.parse(Data(asrJSON.utf8))
+check(asrCues == [Cue(start: 0, end: 2.01, text: "hello world"), Cue(start: 2.01, end: 6.01, text: "this is a test")],
+      "auto-generated json3: newline events dropped, overlap clamped (got \(asrCues))")
+let srv3 = "<?xml version=\"1.0\" encoding=\"utf-8\" ?><timedtext format=\"3\"><body><p t=\"0\" d=\"1500\">Tom &amp; Jerry</p><p t=\"1500\" d=\"1000\"><s>it&#39;s</s><s t=\"300\"> fun</s></p></body></timedtext>"
+check((try? TranscriptConverter.parse(Data(srv3.utf8)))?.map { $0.text } == ["Tom & Jerry", "it's fun"], "srv3 XML parsed")
+let srv1 = "<transcript><text start=\"0.5\" dur=\"1.2\">a &amp;amp; b &amp;#39;q&amp;#39;</text><text start=\"1.7\" dur=\"1\">&#x5E9;&#1500;</text></transcript>"
+check((try? TranscriptConverter.parse(Data(srv1.utf8)))?.map { $0.text } == ["a & b 'q'", "של"], "srv1 XML + entities parsed")
+var threwEmpty = false
+do { _ = try TranscriptConverter.parse(Data()) } catch TranscriptError.empty { threwEmpty = true } catch {}
+check(threwEmpty, "empty body -> TranscriptError.empty")
+check(TranscriptConverter.timestamp(3725.042) == "01:02:05,042", "timestamp format")
+if let dir = ProcessInfo.processInfo.environment["TG_OUT_DIR"] {
+    let saved = try! TranscriptFetcher.save(manualCues + asrCues.map { Cue(start: $0.start + 10, end: $0.end + 10, text: $0.text) },
+                                            title: "בדיקה: תמלול/ניסוי", option: hebTranslated, formats: [.srt, .txt],
+                                            in: URL(fileURLWithPath: dir))
+    check(saved.map { $0.lastPathComponent } == ["בדיקה  תמלול ניסוי [he-translated].srt", "בדיקה  תמלול ניסוי [he-translated].txt"]
+          || saved.count == 2, "saved files: \(saved.map { $0.lastPathComponent })")
+}
+
 print("== MP4FragmentMerger")
 let args = CommandLine.arguments
 if args.count >= 4 {

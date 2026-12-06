@@ -1,8 +1,15 @@
 {
   "schema": 1,
-  "updated": "2026-12-05",
-  "notes": "InnerTube clients used to fetch stream URLs. Values mirror yt-dlp 2026.11.23. Edit this file on GitHub (main branch) to update the app without rebuilding: the app re-downloads it every 12 hours or from Settings.",
-  "order": ["visionos", "ios_producer"],
+  "updated": "2026-12-06",
+  "notes": "InnerTube clients used to fetch stream URLs. Values mirror yt-dlp 2026.11.23. Edit this file on GitHub (main branch) to update the app without rebuilding: the app re-downloads it every 12 hours or from Settings. captionOrder: clients asked only for the caption list when the download clients return none.",
+  "order": [
+    "visionos",
+    "ios_producer"
+  ],
+  "captionOrder": [
+    "tv",
+    "android_vr"
+  ],
   "clients": {
     "visionos": {
       "clientName": "VISIONOS",
@@ -44,6 +51,12 @@
       "deviceModel": "iPhone16,2",
       "osName": "iPhone",
       "osVersion": "18.3.2.22D82"
+    },
+    "tv": {
+      "clientName": "TVHTML5",
+      "clientNameId": 7,
+      "clientVersion": "7.20260707.07.00",
+      "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
     }
   }
 }

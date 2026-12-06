@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// One InnerTube client identity (the same fields yt-dlp keeps in INNERTUBE_CLIENTS).
 struct InnerTubeClient: Codable, Hashable {
@@ -20,6 +23,8 @@ struct InnerTubeConfig: Codable {
     var updated: String?
     var notes: String?
     var order: [String]
+    /// Clients asked only for captions when the download clients return none (default: ["tv"]).
+    var captionOrder: [String]?
     var clients: [String: InnerTubeClient]
 
     /// Config shipped inside the app bundle (Resources/clients.json), with a hard-coded last resort.
@@ -32,6 +37,7 @@ struct InnerTubeConfig: Codable {
         return InnerTubeConfig(
             schema: 1, updated: nil, notes: nil,
             order: ["visionos", "ios_producer"],
+            captionOrder: ["tv"],
             clients: [
                 "visionos": InnerTubeClient(
                     clientName: "VISIONOS", clientNameId: 101, clientVersion: "1.02",
@@ -41,6 +47,9 @@ struct InnerTubeConfig: Codable {
                     clientName: "IOS_PRODUCER", clientNameId: 92, clientVersion: "0.147.945",
                     userAgent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                     deviceMake: "Apple", deviceModel: "iPhone16,2", osName: "iPhone", osVersion: "18.3.2.22D82"),
+                "tv": InnerTubeClient(
+                    clientName: "TVHTML5", clientNameId: 7, clientVersion: "7.20260707.07.00",
+                    userAgent: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"),
             ])
     }
 }

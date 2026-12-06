@@ -89,6 +89,7 @@ final class YouTubeExtractor {
         var details: PlayerResponseParser.Details?
         var reasons: [String] = []
         var usedClients: [String] = []
+        var captions: [CaptionTrack] = []
         var sawBotCheck = false
         var sawLive = false
 
@@ -113,6 +114,7 @@ final class YouTubeExtractor {
                     continue
                 }
                 if let d = PlayerResponseParser.details(pr, videoID: videoID), d.isLive { sawLive = true }
+                mergeCaptions(PlayerResponseParser.captionTracks(pr, clientKey: key), into: &captions)
                 let found = PlayerResponseParser.streams(pr, clientKey: key, userAgent: client.userAgent)
                 let missing = PlayerResponseParser.formatsWithoutURL(pr)
                 AppLog.log("\(key): \(found.count) direct streams, \(missing) without URL")
@@ -138,8 +140,13 @@ final class YouTubeExtractor {
             throw ExtractionError.noStreams(summary)
         }
 
+        if !captions.contains(where: { !$0.requiresPOToken }) {
+            await fetchFallbackCaptions(videoID: videoID, visitor: visitor, into: &captions)
+        }
+        AppLog.log("captions: \(captions.filter { !$0.requiresPOToken }.map { $0.vssId }.joined(separator: " "))")
+
         let d = details
-        return VideoInfo(
+        var info = VideoInfo(
             id: videoID,
             title: d?.title ?? videoID,
             author: d?.author ?? "",
@@ -148,6 +155,39 @@ final class YouTubeExtractor {
             isLive: d?.isLive ?? false,
             streams: streams,
             clientsUsed: usedClients)
+        info.captions = captions
+        return info
+    }
+
+    // MARK: - Captions
+
+    /// Keeps one entry per track, preferring a copy that does not need a PO token.
+    private func mergeCaptions(_ new: [CaptionTrack], into list: inout [CaptionTrack]) {
+        for t in new {
+            if let i = list.firstIndex(where: { $0.id == t.id }) {
+                if list[i].requiresPOToken && !t.requiresPOToken { list[i] = t }
+            } else {
+                list.append(t)
+            }
+        }
+    }
+
+    /// Asks extra clients (config `captionOrder`, default: tv) only for their caption list,
+    /// for when the download clients returned none that are usable.
+    private func fetchFallbackCaptions(videoID: String, visitor: String?, into list: inout [CaptionTrack]) async {
+        let cfg = InnerTubeConfigStore.shared.config
+        for key in cfg.captionOrder ?? ["tv"] {
+            guard let client = cfg.clients[key] else { continue }
+            do {
+                let pr = try await player(videoID: videoID, client: client, visitor: visitor)
+                let tracks = PlayerResponseParser.captionTracks(pr, clientKey: key)
+                AppLog.log("caption fallback \(key): \(tracks.count) tracks")
+                mergeCaptions(tracks, into: &list)
+                if list.contains(where: { !$0.requiresPOToken }) { return }
+            } catch {
+                AppLog.log("caption fallback \(key) failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     // MARK: - InnerTube

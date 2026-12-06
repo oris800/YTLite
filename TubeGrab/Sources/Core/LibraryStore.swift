@@ -4,13 +4,17 @@ import Photos
 import UIKit
 
 struct LibraryEntry: Identifiable, Hashable {
+    enum Kind: Hashable { case video, audio, transcript }
+
     let url: URL
     let name: String
     let size: Int64
     let date: Date
-    let isAudio: Bool
+    let kind: Kind
     let thumbnailURL: URL?
     var id: URL { url }
+    var isAudio: Bool { kind == .audio }
+    var isTranscript: Bool { kind == .transcript }
 }
 
 /// Finished files live in Documents/Downloads, which the Files app shows under
@@ -44,9 +48,15 @@ final class LibraryStore: ObservableObject {
         let dir = Self.downloadsDirectory
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
         let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
-        let media = ["mp4", "m4a", "mov", "m4v", "webm", "mp3"]
+        let video = ["mp4", "mov", "m4v", "webm"], audio = ["m4a", "mp3"], text = ["srt", "txt"]
         var list: [LibraryEntry] = []
-        for f in files where media.contains(f.pathExtension.lowercased()) {
+        for f in files {
+            let ext = f.pathExtension.lowercased()
+            let kind: LibraryEntry.Kind
+            if video.contains(ext) { kind = .video }
+            else if audio.contains(ext) { kind = .audio }
+            else if text.contains(ext) { kind = .transcript }
+            else { continue }
             let v = try? f.resourceValues(forKeys: Set(keys))
             guard v?.isRegularFile ?? true else { continue }
             let thumb = Self.thumbnailURL(for: f)
@@ -55,7 +65,7 @@ final class LibraryStore: ObservableObject {
                 name: f.deletingPathExtension().lastPathComponent,
                 size: Int64(v?.fileSize ?? 0),
                 date: v?.contentModificationDate ?? .distantPast,
-                isAudio: ["m4a", "mp3"].contains(f.pathExtension.lowercased()),
+                kind: kind,
                 thumbnailURL: fm.fileExists(atPath: thumb.path) ? thumb : nil))
         }
         entries = list.sorted { $0.date > $1.date }

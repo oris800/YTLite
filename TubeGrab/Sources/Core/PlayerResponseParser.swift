@@ -104,6 +104,33 @@ enum PlayerResponseParser {
         return result
     }
 
+    /// Caption tracks (manual and auto-generated) offered by this response.
+    static func captionTracks(_ pr: [String: Any], clientKey: String) -> [CaptionTrack] {
+        guard let captions = pr["captions"] as? [String: Any],
+              let renderer = captions["playerCaptionsTracklistRenderer"] as? [String: Any],
+              let tracks = renderer["captionTracks"] as? [[String: Any]] else { return [] }
+        var result: [CaptionTrack] = []
+        for t in tracks {
+            guard let base = t["baseUrl"] as? String,
+                  let url = URL(string: base, relativeTo: URL(string: "https://www.youtube.com"))?.absoluteURL else { continue }
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let exp = comps?.queryItems?.filter { $0.name == "exp" }.compactMap { $0.value } ?? []
+            let needsPOT = exp.contains { $0.contains("xpe") || $0.contains("xpv") }
+            let lang = (t["languageCode"] as? String) ?? comps?.queryItems?.first(where: { $0.name == "lang" })?.value ?? ""
+            let nameObj = t["name"] as? [String: Any]
+            result.append(CaptionTrack(
+                baseURL: url,
+                languageCode: lang,
+                name: nameObj.flatMap { text($0) } ?? lang,
+                vssId: t["vssId"] as? String ?? "",
+                isAuto: (t["kind"] as? String) == "asr",
+                isTranslatable: (t["isTranslatable"] as? Bool) ?? false,
+                requiresPOToken: needsPOT,
+                client: clientKey))
+        }
+        return result
+    }
+
     /// "video/mp4; codecs=\"avc1.640028\"" -> ("video", "mp4", "avc1.640028")
     static func parseMime(_ mime: String) -> (String, String, String) {
         let parts = mime.split(separator: ";", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }

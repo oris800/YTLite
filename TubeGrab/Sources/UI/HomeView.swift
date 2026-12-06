@@ -9,6 +9,9 @@ final class HomeViewModel: ObservableObject {
     @Published var catalog: FormatCatalog?
     @Published var error: String?
     @Published var audioTrackID: String?
+    @Published var transcriptBusy: Set<String> = []
+
+    private var transcriptCache: [String: [Cue]] = [:]
 
     private var currentTask: Task<Void, Never>?
 
@@ -23,6 +26,7 @@ final class HomeViewModel: ObservableObject {
         isLoading = true
         info = nil
         catalog = nil
+        transcriptCache = [:]
         currentTask = Task {
             defer { isLoading = false }
             do {
@@ -38,6 +42,24 @@ final class HomeViewModel: ObservableObject {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    /// Downloads (or reuses) the transcript and writes the chosen formats to the library folder.
+    func saveTranscript(_ option: TranscriptOption, formats: [TranscriptFormat]) async throws -> [URL] {
+        guard let info else { return [] }
+        transcriptBusy.insert(option.id)
+        defer { transcriptBusy.remove(option.id) }
+        let cues: [Cue]
+        if let cached = transcriptCache[option.id] {
+            cues = cached
+        } else {
+            cues = try await TranscriptFetcher.cues(for: option)
+            transcriptCache[option.id] = cues
+        }
+        let files = try TranscriptFetcher.save(cues, title: info.title, option: option, formats: formats,
+                                               in: LibraryStore.downloadsDirectory)
+        LibraryStore.shared.reload()
+        return files
     }
 
     func clear() {
@@ -64,6 +86,8 @@ struct HomeView: View {
     @EnvironmentObject var downloads: DownloadManager
     @StateObject private var vm = HomeViewModel()
     @State private var toast: String?
+    @State private var transcriptError: String?
+    @State private var toastTab: AppTab = .downloads
     @FocusState private var inputFocused: Bool
 
     var body: some View {
@@ -84,6 +108,7 @@ struct HomeView: View {
                         if catalog.audioTracks.count > 1 { audioTrackPicker(catalog) }
                         videoSection(catalog)
                         audioSection(catalog)
+                        transcriptSection(info)
                         if !catalog.muxedStreams.isEmpty { muxedSection(catalog) }
                         Text("מקור: \(info.clientsUsed.joined(separator: ", "))")
                             .font(.caption2)
@@ -98,6 +123,12 @@ struct HomeView: View {
             }
             .navigationTitle("TubeGrab")
             .overlay(alignment: .bottom) { toastView }
+            .alert("התמלול לא ירד", isPresented: Binding(get: { transcriptError != nil },
+                                                          set: { if !$0 { transcriptError = nil } })) {
+                Button("אישור", role: .cancel) {}
+            } message: {
+                Text(transcriptError ?? "")
+            }
         }
         .onReceive(router.$pendingInput.compactMap { $0 }) { text in
             vm.input = text
@@ -178,6 +209,7 @@ struct HomeView: View {
             Text("איך משתמשים").font(.headline)
             Label("ביוטיוב: שיתוף › העתק קישור, ואז \"הדבק\" כאן.", systemImage: "doc.on.clipboard")
             Label("בחר איכות – עד 4K/8K. הווידאו והאודיו מחוברים אוטומטית בלי איבוד איכות.", systemImage: "sparkles.tv")
+            Label("תמלול בעברית או באנגלית: בחר SRT (כתוביות עם זמנים) או TXT (טקסט נקי) בתחתית העמוד.", systemImage: "captions.bubble")
             Label("הקבצים נשמרים בלשונית \"הספרייה\" ובאפליקציית קבצים › ב-iPad שלי › TubeGrab.", systemImage: "folder")
             Label("קיצור דרך: tubegrab://add?url=<קישור> פותח את האפליקציה ישר עם הסרטון.", systemImage: "bolt.fill")
         }
@@ -273,6 +305,54 @@ struct HomeView: View {
         }
     }
 
+    private func transcriptSection(_ info: VideoInfo) -> some View {
+        let options = TranscriptCatalog.options(from: info.captions)
+        let lockedOnly = options.isEmpty && info.captions.contains(where: { $0.requiresPOToken })
+        return SectionCard(title: "תמלול / כתוביות (עברית ואנגלית)", systemImage: "captions.bubble") {
+            if options.isEmpty {
+                Text(lockedOnly
+                     ? "יש לסרטון תמלול, אבל יוטיוב נועל אותו כרגע (דורש טוקן). נסה שוב מאוחר יותר."
+                     : "לסרטון הזה אין תמלול בעברית או באנגלית, ואין תמלול שאפשר לתרגם.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(options) { option in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(option.title).font(.body.weight(.semibold))
+                        Text(option.subtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if vm.transcriptBusy.contains(option.id) {
+                        ProgressView()
+                    } else {
+                        transcriptButton("SRT", option: option, formats: [.srt])
+                        transcriptButton("TXT", option: option, formats: [.txt])
+                        transcriptButton("שניהם", option: option, formats: [.srt, .txt])
+                    }
+                }
+                .padding(.vertical, 4)
+                if option.id != options.last?.id { Divider() }
+            }
+        }
+    }
+
+    private func transcriptButton(_ label: String, option: TranscriptOption, formats: [TranscriptFormat]) -> some View {
+        Button(label) {
+            Task {
+                do {
+                    let files = try await vm.saveTranscript(option, formats: formats)
+                    showToast("נשמר בספרייה: \(files.map { $0.pathExtension.uppercased() }.joined(separator: " + "))", tab: .library)
+                } catch {
+                    transcriptError = error.localizedDescription
+                }
+            }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
     private func muxedSection(_ catalog: FormatCatalog) -> some View {
         SectionCard(title: "קובץ יחיד (מהיר, איכות נמוכה)", systemImage: "bolt") {
             ForEach(catalog.muxedStreams) { s in
@@ -295,7 +375,8 @@ struct HomeView: View {
 
     // MARK: Toast
 
-    private func showToast(_ text: String) {
+    private func showToast(_ text: String, tab: AppTab = .downloads) {
+        toastTab = tab
         withAnimation { toast = text }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
             withAnimation { if toast == text { toast = nil } }
@@ -305,7 +386,7 @@ struct HomeView: View {
     @ViewBuilder private var toastView: some View {
         if let toast {
             Button {
-                router.tab = .downloads
+                router.tab = toastTab
             } label: {
                 Label(toast, systemImage: "checkmark.circle.fill")
                     .padding(.horizontal, 18)

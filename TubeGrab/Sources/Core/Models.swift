@@ -10,6 +10,7 @@ struct VideoInfo: Identifiable, Hashable {
     let isLive: Bool
     let streams: [MediaStream]
     let clientsUsed: [String]
+    var captions: [CaptionTrack] = []
 }
 
 enum StreamKind: String, Codable, Hashable {
@@ -123,4 +124,18 @@ func formatBytes(_ bytes: Int64?) -> String {
 func formatDuration(_ seconds: Int) -> String {
     let h = seconds / 3600, m = (seconds % 3600) / 60, s = seconds % 60
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+}
+
+/// One caption track as listed in the player response (captions.playerCaptionsTracklistRenderer).
+struct CaptionTrack: Identifiable, Hashable {
+    var id: String { vssId.isEmpty ? "\(languageCode)|\(isAuto)" : vssId }
+
+    let baseURL: URL
+    let languageCode: String     // "en", "en-GB", "iw" (YouTube's code for Hebrew), ...
+    let name: String
+    let vssId: String            // ".en", "a.en" (a. = auto-generated)
+    let isAuto: Bool             // kind == "asr"
+    let isTranslatable: Bool
+    let requiresPOToken: Bool    // exp=xpe / xpv in the URL -> not downloadable without a token
+    let client: String
 }
